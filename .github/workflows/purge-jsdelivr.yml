@@ -1,0 +1,50 @@
+# Every push to main (a widget release, a version bump or a new sites list) clears the
+# jsDelivr cache for the files the sites load, then checks the CDN serves this commit.
+# Without it jsDelivr keeps serving the previous widget for up to 12 hours.
+name: Purge jsDelivr
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - widget.min.js
+      - version.json
+      - '*.txt'
+  workflow_dispatch:
+
+concurrency:
+  group: purge-jsdelivr
+  cancel-in-progress: true
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Purge
+        run: ./.github/scripts/purge-jsdelivr.sh
+
+      # right after a push jsDelivr may still fetch the previous commit from GitHub
+      - name: Purge again after 3 minutes
+        run: |
+          sleep 180
+          ./.github/scripts/purge-jsdelivr.sh
+
+      - name: Check the CDN serves this commit
+        run: |
+          fail=0
+          for ref in main latest; do
+            for f in widget.min.js version.json; do
+              want=$(sha256sum "$f" | cut -d' ' -f1)
+              got=$(curl -fsSL "https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@${ref}/${f}" | sha256sum | cut -d' ' -f1)
+              if [ "$want" = "$got" ]; then
+                echo "ok   @${ref}/${f}"
+              else
+                echo "::error::jsDelivr @${ref}/${f} still serves an older copy"
+                fail=1
+              fi
+            done
+          done
+          exit $fail
